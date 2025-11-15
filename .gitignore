@@ -1,0 +1,129 @@
+# Virtual Environment
+venv/
+env/
+ENV/
+.venv/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+pip-wheel-metadata/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# IDEs and Editors
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+.project
+.pydevproject
+.settings/
+*.sublime-project
+*.sublime-workspace
+
+# Testing
+.pytest_cache/
+.tox/
+.coverage
+.coverage.*
+.cache
+nosetests.xml
+coverage.xml
+*.cover
+*.py,cover
+.hypothesis/
+
+# Jupyter Notebook
+.ipynb_checkpoints
+*.ipynb
+
+# PyCharm
+.idea/
+
+# Database
+attendance.db
+*.db
+*.sqlite
+*.sqlite3
+
+# Output Files
+recognition_results.jpg
+*.jpg
+*.png
+*.jpeg
+output/
+results/
+logs/
+
+# Student and Group Photos (Optional - uncomment if storing locally)
+# student_photos/
+# group_photos/
+
+# Temporary Files
+*.tmp
+*.temp
+*.log
+*.bak
+*.backup
+*~
+
+# OS Specific
+.DS_Store
+Thumbs.db
+.directory
+
+# Environment Variables
+.env
+.env.local
+.env.*.local
+
+# Dependencies (if using requirements.txt)
+pip-log.txt
+pip-delete-this-directory.txt
+
+# Model Files (if storing locally)
+*.pth
+*.pt
+*.model
+models/
+
+# Data Files
+data/
+datasets/
+*.csv
+*.xlsx
+
+# Miscellaneous
+*.orig
+.vscode/settings.json
+node_modules/
+package-lock.json
+
+# Project Specific
+attendance_backup.db
+old_*.db
+test_*.jpg
+debug/
+temp/
+cache/
