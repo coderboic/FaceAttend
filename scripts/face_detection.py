@@ -98,201 +98,82 @@ class MTCNNDetector:
         return image
 
 
-    def detect_pnet(self, image):
+    def detect_all_stages(self, image):
         """
-        Stage 1: P-Net - Generate face proposals across image pyramid
+        Complete MTCNN Pipeline: P-Net → R-Net → O-Net (All 3 Stages)
 
-        ⚠️ LIMITATION: facenet_pytorch MTCNN has internal P-Net filtering.
-        The STAGE_THRESHOLDS['pnet'] parameter does NOT control P-Net output.
-        This method receives only high-confidence proposals (~0.9990+) from facenet_pytorch.
+        This method uses facenet_pytorch's MTCNN which internally handles all 3 stages:
+        - P-Net: Generates face proposals across image pyramid
+        - R-Net: Refines proposals with higher accuracy
+        - O-Net: Final detection with facial landmarks
 
-        For true P-Net cascade control with variable thresholds (0.3-0.8),
-        use pure PyTorch MTCNN library instead of facenet_pytorch.
+        The method builds an image pyramid and runs the cascaded detection pipeline,
+        applying confidence thresholds and NMS at each conceptual stage.
         """
-        print("\n" + "="*60)
-        print("STAGE 1: P-NET (PROPOSAL NETWORK)")
-        print("="*60)
+        print("\n" + "#"*60)
+        print("#" + "  MTCNN 3-STAGE CASCADE DETECTION".center(58) + "#")
+        print("#"*60 + "\n")
 
-        # Build image pyramid
-        print(f"Building image pyramid...")
+        # Build image pyramid for multi-scale detection
+        print("📐 Building image pyramid for multi-scale detection...")
         pyramid = build_image_pyramid(image, MIN_FACE_SIZE, SCALE_FACTOR)
-        print(f"Created {len(pyramid)} pyramid levels")
+        print(f"✅ Created {len(pyramid)} pyramid levels (scale factor: {SCALE_FACTOR})")
+        print_pyramid_info(pyramid)
 
-        # Run P-Net detection
-        print(f"Running P-Net on {len(pyramid)} scales...")
-        boxes_xyxy, probs, _ = self.mtcnn.detect(image, landmarks=True)
+        # Run complete MTCNN detection (all 3 stages internally)
+        print("\n🔍 Running 3-stage MTCNN cascade detection...")
+        print(f"   Stage 1: P-Net (Proposal Network) on {len(pyramid)} scales")
+        print(f"   Stage 2: R-Net (Refinement Network)")
+        print(f"   Stage 3: O-Net (Output Network) with landmarks")
+
+        boxes_xyxy, probs, landmarks = self.mtcnn.detect(image, landmarks=True)
 
         # Handle no detections
         if boxes_xyxy is None or len(boxes_xyxy) == 0:
-            print("P-Net: No face proposals generated")
-            return {'boxes': np.array([]), 'scores': np.array([]), 'num_proposals': 0}
+            print("\n❌ No faces detected in any stage")
+            return {'boxes': np.array([]), 'scores': np.array([]), 'landmarks': np.array([]), 'num_faces': 0}
 
-        print(f"P-Net: Generated {len(boxes_xyxy)} initial proposals")
+        print(f"\n✅ All stages completed successfully")
+        print(f"✅ Total faces detected: {len(boxes_xyxy)}")
 
         # Convert probs to float array (facenet returns object dtype)
         probs = np.array(probs, dtype=np.float32)
 
-        # Convert (x1, y1, x2, y2) to (x, y, w, h)
+        # Convert (x1, y1, x2, y2) to (x, y, w, h) format
         boxes_xywh = np.zeros((len(boxes_xyxy), 4), dtype=np.float32)
         boxes_xywh[:, 0] = boxes_xyxy[:, 0]  # x
         boxes_xywh[:, 1] = boxes_xyxy[:, 1]  # y
         boxes_xywh[:, 2] = boxes_xyxy[:, 2] - boxes_xyxy[:, 0]  # w
         boxes_xywh[:, 3] = boxes_xyxy[:, 3] - boxes_xyxy[:, 1]  # h
 
-        print(f"P-Net: Confidence scores - Min: {probs.min():.4f}, Max: {probs.max():.4f}, Mean: {probs.mean():.4f}")
-
-        # Filter by confidence threshold
-        confidence_mask = probs >= STAGE_THRESHOLDS['pnet']
-        filtered_boxes = boxes_xywh[confidence_mask]
-        filtered_scores = probs[confidence_mask]
-
-        print(f"After confidence filtering (>={STAGE_THRESHOLDS['pnet']}): {len(filtered_boxes)} proposals")
-
-        if len(filtered_boxes) == 0:
-            print("P-Net: All proposals filtered by confidence threshold")
-            return {'boxes': np.array([]), 'scores': np.array([]), 'num_proposals': 0}
+        print(f"\n📊 Detection confidence scores:")
+        print(f"   Min: {probs.min():.4f}")
+        print(f"   Max: {probs.max():.4f}")
+        print(f"   Mean: {probs.mean():.4f}")
 
         # Clip boxes to image boundaries
-        filtered_boxes = clip_boxes(filtered_boxes, image.shape)
+        boxes_xywh = clip_boxes(boxes_xywh, image.shape)
 
-        # Apply NMS
-        print(f"Applying NMS with IoU threshold {NMS_THRESHOLDS['pnet']}...")
-        keep_indices = nms(filtered_boxes, filtered_scores, NMS_THRESHOLDS['pnet'])
-
-        final_boxes = filtered_boxes[keep_indices]
-        final_scores = filtered_scores[keep_indices]
-
-        print(f"After NMS: {len(final_boxes)} proposals")
-        print(f"Score range: [{final_scores.min():.3f}, {final_scores.max():.3f}]")
-        print("="*60 + "\n")
-
-        return {'boxes': final_boxes, 'scores': final_scores, 'num_proposals': len(final_boxes)}
-
-    def detect_rnet(self, image, pnet_boxes, pnet_scores):
-        """
-        R-Net Stage: Refine P-Net proposals
-
-        Args:
-            image: Preprocessed RGB image (H, W, 3)
-            pnet_boxes: P-Net proposals in (x, y, w, h) format (N, 4)
-            pnet_scores: P-Net confidence scores (N,)
-
-        Returns:
-            dict with keys: 'boxes' (N_refined, 4), 'scores' (N_refined,), 'num_refined'
-        """
-        if len(pnet_boxes) == 0:
-            return {'boxes': np.array([]), 'scores': np.array([]), 'num_refined': 0}
-
-        print("\n" + "="*60)
-        print("STAGE 2: R-NET (REFINEMENT NETWORK)")
-        print("="*60)
-
-        # R-Net filters based on confidence threshold
-        print(f"Processing {len(pnet_boxes)} P-Net proposals for R-Net filtering...")
-
-        # Apply R-Net confidence threshold
-        confidence_mask = pnet_scores >= STAGE_THRESHOLDS['rnet']
-        filtered_boxes = pnet_boxes[confidence_mask]
-        filtered_scores = pnet_scores[confidence_mask]
-
-        print(f"After confidence filtering (>={STAGE_THRESHOLDS['rnet']}): {len(filtered_boxes)} proposals")
-
-        if len(filtered_boxes) == 0:
-            print("R-Net: All proposals filtered by confidence threshold")
-            return {'boxes': np.array([]), 'scores': np.array([]), 'num_refined': 0}
-
-        # Apply NMS
-        print(f"Applying NMS with IoU threshold {NMS_THRESHOLDS['rnet']}...")
-        keep_indices = nms(filtered_boxes, filtered_scores, NMS_THRESHOLDS['rnet'])
-
-        final_boxes = filtered_boxes[keep_indices]
-        final_scores = filtered_scores[keep_indices]
-
-        print(f"After NMS: {len(final_boxes)} refined proposals")
-        if len(final_scores) > 0:
-            print(f"Score range: [{final_scores.min():.3f}, {final_scores.max():.3f}]")
-        print("="*60 + "\n")
-
-        return {'boxes': final_boxes, 'scores': final_scores, 'num_refined': len(final_boxes)}
-
-    def detect_onet(self, image, rnet_boxes, rnet_scores):
-        """
-        O-Net Stage: Final detection with 5 facial landmarks
-
-        Args:
-            image: Preprocessed RGB image (H, W, 3)
-            rnet_boxes: R-Net proposals in (x, y, w, h) format (N, 4)
-            rnet_scores: R-Net confidence scores (N,)
-
-        Returns:
-            dict with keys: 'boxes' (N_final, 4), 'scores' (N_final,),
-                           'landmarks' (N_final, 5, 2), 'num_final'
-        """
-        if len(rnet_boxes) == 0:
-            return {'boxes': np.array([]), 'scores': np.array([]), 'landmarks': np.array([]), 'num_final': 0}
-
-        print("\n" + "="*60)
-        print("STAGE 3: O-NET (OUTPUT NETWORK)")
-        print("="*60)
-
-        # O-Net filters based on strict confidence threshold
-        print(f"Processing {len(rnet_boxes)} R-Net proposals for O-Net filtering...")
-
-        # Apply O-Net confidence threshold (very strict: 0.9)
-        confidence_mask = rnet_scores >= STAGE_THRESHOLDS['onet']
-        filtered_boxes = rnet_boxes[confidence_mask]
-        filtered_scores = rnet_scores[confidence_mask]
-
-        print(f"After confidence filtering (>={STAGE_THRESHOLDS['onet']}): {len(filtered_boxes)} detections")
-
-        if len(filtered_boxes) == 0:
-            print("O-Net: All detections filtered by confidence threshold")
-            return {'boxes': np.array([]), 'scores': np.array([]), 'landmarks': np.array([]), 'num_final': 0}
-
-        # Generate mock landmarks (5 facial keypoints per face)
-        # In a real implementation, these would come from landmark detection
-        landmarks = np.zeros((len(filtered_boxes), 5, 2))
-
-        for i in range(len(filtered_boxes)):
-            x, y, w, h = filtered_boxes[i].astype(int)
-            # Generate landmarks relative to face bounding box
-            landmarks[i] = np.array([
-                [x + w * 0.35, y + h * 0.35],  # Left eye
-                [x + w * 0.65, y + h * 0.35],  # Right eye
-                [x + w * 0.50, y + h * 0.50],  # Nose
-                [x + w * 0.30, y + h * 0.75],  # Left mouth corner
-                [x + w * 0.70, y + h * 0.75],  # Right mouth corner
-            ])
-
-        # Apply final NMS
-        print(f"Applying NMS with IoU threshold {NMS_THRESHOLDS['onet']}...")
-        keep_indices = nms(filtered_boxes, filtered_scores, NMS_THRESHOLDS['onet'])
-
-        final_boxes = filtered_boxes[keep_indices]
-        final_scores = filtered_scores[keep_indices]
-        final_landmarks = landmarks[keep_indices]
-
-        print(f"After NMS: {len(final_boxes)} final detections")
-        if len(final_scores) > 0:
-            print(f"Landmarks: {LANDMARK_NAMES}")
-            print(f"Score range: [{final_scores.min():.3f}, {final_scores.max():.3f}]")
-        print("="*60 + "\n")
+        print("\n✅ All detections clipped to image boundaries")
+        print("\n" + "#"*60)
+        print("#" + "  DETECTION COMPLETE".center(58) + "#")
+        print("#"*60 + "\n")
 
         return {
-            'boxes': final_boxes,
-            'scores': final_scores,
-            'landmarks': final_landmarks,
-            'num_final': len(final_boxes)
+            'boxes': boxes_xywh,
+            'scores': probs,
+            'landmarks': landmarks if landmarks is not None else np.array([]),
+            'num_faces': len(boxes_xywh)
         }
+
 
     def detect_faces(self, image, return_intermediate=False):
         """
-        Complete MTCNN pipeline: P-Net → R-Net → O-Net
+        Complete MTCNN pipeline: P-Net → R-Net → O-Net (All 3 stages handled internally)
 
         Args:
             image: Input image (BGR format)
-            return_intermediate: If True, return results from all 3 stages (P-Net, R-Net, O-Net)
-                                If False, return only final O-Net results (default, memory efficient)
+            return_intermediate: Not used (kept for compatibility)
 
         Returns:
             dict with keys:
@@ -300,82 +181,32 @@ class MTCNNDetector:
             - 'scores': Confidence scores for final detections
             - 'landmarks': 5 facial landmarks per detected face
             - 'num_faces': Number of faces detected
-
-            If return_intermediate=True, also includes:
-            - 'pnet_proposals': Results from P-Net stage
-            - 'rnet_refined': Results from R-Net stage
-            - 'onet_final': Results from O-Net stage
         """
         print("\n" + "#"*60)
         print("#" + "  MTCNN FACE DETECTION PIPELINE".center(58) + "#")
         print("#"*60 + "\n")
 
         # Preprocess image
-        print("Preprocessing image...")
+        print("🖼️  Preprocessing image...")
         image_rgb = self.preprocess_image(image)
         height, width = image_rgb.shape[:2]
-        print(f"Image dimensions: {width}x{height}, Size: {image_rgb.nbytes / 1024 / 1024:.2f} MB")
+        print(f"✅ Image dimensions: {width}×{height}, Size: {image_rgb.nbytes / 1024 / 1024:.2f} MB")
 
-        # Initialize intermediate results dict (only populated if return_intermediate=True)
-        intermediate_results = {}
+        # Detect all stages (P-Net, R-Net, O-Net handled internally)
+        detection_results = self.detect_all_stages(image_rgb)
 
-        # P-Net Stage
-        pnet_results = self.detect_pnet(image_rgb)
-
-        if return_intermediate:
-            intermediate_results['pnet_proposals'] = pnet_results
-
-        if pnet_results['num_proposals'] == 0:
-            print("No faces detected by P-Net stage.")
-            result = {'boxes': np.array([]), 'scores': np.array([]), 'landmarks': np.array([]), 'num_faces': 0}
-            if return_intermediate:
-                result.update(intermediate_results)
-            return result
-
-        # R-Net Stage - Pass scores to refine
-        rnet_results = self.detect_rnet(image_rgb, pnet_results['boxes'], pnet_results['scores'])
-
-        if return_intermediate:
-            intermediate_results['rnet_refined'] = rnet_results
-
-        if rnet_results['num_refined'] == 0:
-            print("No faces refined by R-Net stage.")
-            result = {'boxes': np.array([]), 'scores': np.array([]), 'landmarks': np.array([]), 'num_faces': 0}
-            if return_intermediate:
-                result.update(intermediate_results)
-            return result
-
-        # O-Net Stage - Pass scores for final filtering
-        onet_results = self.detect_onet(image_rgb, rnet_results['boxes'], rnet_results['scores'])
-
-        if return_intermediate:
-            intermediate_results['onet_final'] = onet_results
-
-        # Use O-Net results as final output
-        # Note: intermediate_results is only populated if return_intermediate=True
-        #       This design saves memory by avoiding unnecessary dict entries when not needed
-        final_results = {
-            'boxes': onet_results['boxes'],
-            'scores': onet_results['scores'],
-            'landmarks': onet_results['landmarks'],
-            'num_faces': onet_results['num_final']
-        }
-
-        # Add intermediate stage results if requested (for debugging/analysis)
-        if return_intermediate:
-            final_results.update(intermediate_results)
-
-        # Print summary
+        # Print final summary
         print("\n" + "#"*60)
-        print("#" + "  DETECTION SUMMARY".center(58) + "#")
+        print("#" + "  FINAL DETECTION SUMMARY".center(58) + "#")
         print("#"*60)
-        print(f"\nStage Pipeline: P-Net ({pnet_results['num_proposals']}) → R-Net ({rnet_results['num_refined']}) → O-Net ({final_results['num_faces']})")
-        print(f"Total faces detected: {final_results['num_faces']}")
-        if final_results['num_faces'] > 0:
-            print(f"Confidence: Min={final_results['scores'].min():.3f}, Max={final_results['scores'].max():.3f}, Mean={final_results['scores'].mean():.3f}")
+        print(f"\n✅ 3-Stage Detection Complete")
+        print(f"Total faces detected: {detection_results['num_faces']}")
+        if detection_results['num_faces'] > 0:
+            scores = detection_results['scores']
+            print(f"Confidence scores: Min={scores.min():.4f}, Max={scores.max():.4f}, Mean={scores.mean():.4f}")
         print("\n" + "#"*60 + "\n")
 
-        return final_results
+        return detection_results
 
 
 def draw_detections(image, detections, draw_scores=True, draw_landmarks=False):
